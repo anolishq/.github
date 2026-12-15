@@ -222,6 +222,11 @@ hash, which covers the triplet, compiler, port version, features and
 dependencies, so a changed package misses on its own and everything else still
 restores. There is no cache key to keep in sync and no per-repository limit.
 
+The hash also covers the version of the CMake vcpkg runs. `setup-vcpkg`
+exports `VCPKG_FORCE_DOWNLOADED_BINARIES=1`, so vcpkg runs the CMake its
+baseline pins rather than the runner image's, and an image update that bumps
+CMake leaves the cache valid (#198). A change to the compiler still misses.
+
 What a run does with the bucket depends on its event:
 
 | Run | Mode | Token |

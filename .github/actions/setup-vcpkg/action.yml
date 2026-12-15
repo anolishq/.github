@@ -149,9 +149,17 @@ runs:
           Start-Sleep -Seconds $delay
         }
 
+    # vcpkg puts the version of the CMake it runs into every package's ABI
+    # hash. Left alone it runs the runner image's CMake, so each image update
+    # that bumps CMake misses the whole binary cache (#198). With
+    # VCPKG_FORCE_DOWNLOADED_BINARIES vcpkg runs the CMake pinned by its own
+    # baseline, which moves only when the baseline does. bash on every OS, so
+    # this one step covers Windows too.
     - name: Configure environment
       shell: bash
-      run: echo "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> "$GITHUB_ENV"
+      run: |
+        echo "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> "$GITHUB_ENV"
+        echo "VCPKG_FORCE_DOWNLOADED_BINARIES=1" >> "$GITHUB_ENV"
 
     - name: Configure the binary cache
       id: cache
