@@ -93,7 +93,7 @@ jobs:
           python-version: "3.12"
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@811aa481ea2ba33a8f482ea826912e85a8ef4ffa # v3.4
+        uses: anolishq/.github/.github/actions/setup-vcpkg@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3.5
         # The caller passes the R2 secrets with `secrets: inherit`; without
         # them the job builds without the remote binary cache.
         with:
