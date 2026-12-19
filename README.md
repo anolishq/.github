@@ -43,7 +43,7 @@ git tag -f v2 <sha>
 git push -f origin v2
 ```
 
-A tag ruleset blocks deleting or force-pushing any `v*.*` tag, so check the
+A tag ruleset blocks deleting or moving any `v*.*` tag, so check the
 SHA before pushing `v2.N`; see [Branch protection](#branch-protection).
 
 For a breaking change, cut `v3` and migrate the consumers.
@@ -554,8 +554,9 @@ in its `REPOS` list:
   aggregator job in the repo's `ci.yml`), branches up to date before merge,
   admins included, PRs required with no approvals, no force-pushes or
   deletions.
-- A ruleset, `protect-version-tags`, that blocks deleting or force-pushing
-  tags matching `refs/tags/v*.*`. The moving tags (`v1`, `v2`) have no dot, so
+- A ruleset, `protect-version-tags`, that blocks deleting or moving
+  tags matching `refs/tags/v*.*` or `refs/tags/*-*.*.*` (anolis-projects'
+  `<project>-X.Y.Z` releases). The moving tags (`v1`, `v2`) have no dot, so
   the release flow can still move them.
 - `allow_auto_merge` and `delete_branch_on_merge` set to `true`. Renovate's
   automerge needs the first. Without the second, a Renovate branch whose name
