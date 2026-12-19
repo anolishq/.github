@@ -121,13 +121,15 @@ read -r -d '' REPO_SETTINGS <<'JSON' || true
 }
 JSON
 
-# Tag protection ruleset. Blocks deletion and force-push (non-fast-forward) of
-# immutable release tags; creation of new release tags is intentionally allowed.
+# Tag protection ruleset. Blocks deletion and any move of immutable release
+# tags; creation of new release tags is intentionally allowed. `update` is needed
+# beside `non_fast_forward`: moving a tag to a later commit on the same branch is
+# a fast-forward, which `non_fast_forward` alone lets through.
 #
-# The pattern is `v*.*` (DOTTED tags: v2.4, v0.2.7 …), NOT `v*`. Bare-major
+# The first pattern is `v*.*` (DOTTED tags: v2.4, v0.2.7 …), NOT `v*`. Bare-major
 # aliases like `v1`/`v2` are *moving* tags — the shared-actions release flow
 # re-points them with `git tag -f v2 <sha> && git push -f origin v2` (see
-# README), which non_fast_forward would block. Immutable release tags always
+# README), which this ruleset would block. Immutable release tags always
 # carry a dot; the moving aliases never do, so `v*.*` protects exactly the tags
 # that must never move or be deleted and leaves the aliases free.
 #
@@ -145,7 +147,7 @@ read -r -d '' TAG_RULESET <<JSON || true
   "target": "tag",
   "enforcement": "active",
   "conditions": { "ref_name": { "include": [ "refs/tags/v*.*", "refs/tags/*-*.*.*" ], "exclude": [] } },
-  "rules": [ { "type": "deletion" }, { "type": "non_fast_forward" } ],
+  "rules": [ { "type": "deletion" }, { "type": "non_fast_forward" }, { "type": "update" } ],
   "bypass_actors": []
 }
 JSON
