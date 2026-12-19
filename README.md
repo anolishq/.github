@@ -555,7 +555,8 @@ in its `REPOS` list:
   admins included, PRs required with no approvals, no force-pushes or
   deletions.
 - A ruleset, `protect-version-tags`, that blocks deleting or force-pushing
-  tags matching `refs/tags/v*.*`. The moving tags (`v1`, `v2`) have no dot, so
+  tags matching `refs/tags/v*.*` or `refs/tags/*-*.*.*` (anolis-projects'
+  `<project>-X.Y.Z` releases). The moving tags (`v1`, `v2`) have no dot, so
   the release flow can still move them.
 - `allow_auto_merge` and `delete_branch_on_merge` set to `true`. Renovate's
   automerge needs the first. Without the second, a Renovate branch whose name

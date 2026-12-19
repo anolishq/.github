@@ -4,7 +4,7 @@
 #
 # Applies the canonical classic branch protection to the `main` branch of
 # every anolishq repository whose CI exposes the shared `ok` aggregator
-# status check, protects each repo's `v*` release tags against deletion and
+# status check, protects each repo's release tags against deletion and
 # force-push, and asserts the canonical repository settings. This is the single
 # source of truth for `main` protection, tag protection, and merge behaviour
 # across the org while we remain on the GitHub Free plan (org-level rulesets
@@ -129,8 +129,12 @@ JSON
 # re-points them with `git tag -f v2 <sha> && git push -f origin v2` (see
 # README), which non_fast_forward would block. Immutable release tags always
 # carry a dot; the moving aliases never do, so `v*.*` protects exactly the tags
-# that must never move or be deleted and leaves the aliases free. Because
-# nothing matched here is ever meant to move, no bypass actor is needed —
+# that must never move or be deleted and leaves the aliases free.
+#
+# `*-*.*.*` covers anolis-projects, which releases each project on its own as
+# `<project>-X.Y.Z` (bioreactor-dual-dosing-0.2.0).
+#
+# Because nothing matched here is ever meant to move, no bypass actor is needed —
 # mirroring the branch `enforce_admins: true` posture.
 #
 # The classic tag-protection API was retired by GitHub, so this is a repository
@@ -140,7 +144,7 @@ read -r -d '' TAG_RULESET <<JSON || true
   "name": "${TAG_RULESET_NAME}",
   "target": "tag",
   "enforcement": "active",
-  "conditions": { "ref_name": { "include": [ "refs/tags/v*.*" ], "exclude": [] } },
+  "conditions": { "ref_name": { "include": [ "refs/tags/v*.*", "refs/tags/*-*.*.*" ], "exclude": [] } },
   "rules": [ { "type": "deletion" }, { "type": "non_fast_forward" } ],
   "bypass_actors": []
 }

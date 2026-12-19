@@ -2,7 +2,7 @@ name: Branch Protection Heal
 
 # Self-healing branch + tag protection and repo settings for the org.
 #
-# Re-asserts the canonical `main` branch protection, the `v*` tag ruleset, and
+# Re-asserts the canonical `main` branch protection, the release tag ruleset, and
 # the canonical repo settings (delete_branch_on_merge, allow_auto_merge)
 # across every enrolled repo on a schedule (and on demand), so drift is healed
 # automatically instead of being noticed by hand. The script is idempotent and
