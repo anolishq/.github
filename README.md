@@ -170,8 +170,12 @@ is the version:
 ```text
 # version-locations.txt
 CMakeLists.txt:project\(.* VERSION ([0-9]+\.[0-9]+\.[0-9]+)
-vcpkg.json:"version": "([0-9]+\.[0-9]+\.[0-9]+)"
+vcpkg.json:"name": "<package>",\n\s+"version": "([0-9]+\.[0-9]+\.[0-9]+)"
 ```
+
+The `vcpkg.json` regex starts at the package's own `name` because a bare
+`"version": "..."` also matches an entry in `overrides`, which pins a
+dependency's version.
 
 Every match of every line is checked, with `re.MULTILINE`, so a file may hold
 the version several times or be listed twice.
