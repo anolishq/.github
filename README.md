@@ -170,8 +170,12 @@ is the version:
 ```text
 # version-locations.txt
 CMakeLists.txt:project\(.* VERSION ([0-9]+\.[0-9]+\.[0-9]+)
-vcpkg.json:"version": "([0-9]+\.[0-9]+\.[0-9]+)"
+vcpkg.json:"name": "<package>",\n\s+"version": "([0-9]+\.[0-9]+\.[0-9]+)"
 ```
+
+The `vcpkg.json` regex starts at the package's own `name` because a bare
+`"version": "..."` also matches an entry in `overrides`, which pins a
+dependency's version.
 
 Every match of every line is checked, with `re.MULTILINE`, so a file may hold
 the version several times or be listed twice.
@@ -212,6 +216,112 @@ jobs:
 `exclude-dirs` takes comma-separated directories to skip. A release workflow
 passes `tag: ${{ github.ref_name }}`, which is written to `metrics.json` (the
 short SHA by default); the `metrics-json-path` output gives that file's path.
+
+### provider-release.yml
+
+Packages and publishes a device provider's release, in the layout `install.sh`
+and the workbench read (anolis,
+[What a provider release must provide](https://github.com/anolishq/anolis/blob/main/docs/deploy/install-sh.md#what-a-provider-release-must-provide)).
+It packages only: the caller builds, tests and runs conformance, then uploads
+the binary for each architecture as an artifact.
+
+The caller's artifacts are named `<name>-linux-x86_64` and
+`<name>-linux-arm64`, each holding the binary at its root in a file named
+`<name>`. Both are required. The workflow then:
+
+1. Runs each binary on a native runner, and fails unless the version in what
+   `--version` prints is the one being released.
+2. Writes the `--config-schema` envelope. It fails unless the envelope is
+   valid, `provider` and `provider_version` match the release, and the schema
+   has no `$ref`, `$dynamicRef` or `$recursiveRef`: the workbench refuses to
+   import anything else.
+3. Creates a draft release with every asset attached, and publishes it only
+   once they are all there, so an install never sees half a release.
+
+```yaml
+# .github/workflows/release.yml
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@<sha> # v7
+      # ...build, test and run conformance...
+      - uses: actions/upload-artifact@<sha> # v7
+        with:
+          name: anolis-provider-<kind>-linux-${{ matrix.arch }}
+          path: build/anolis-provider-<kind> # this one file
+          if-no-files-found: error
+
+  release:
+    needs: build
+    permissions:
+      contents: write # to create the release
+    uses: anolishq/.github/.github/workflows/provider-release.yml@<sha> # v3
+```
+
+The assets:
+
+| Asset | Contents |
+| --- | --- |
+| `<name>-<version>-linux-<arch>.tar.gz` | `bin/<name>` at the root, one per architecture |
+| `<name>-<version>-source.tar.gz` | `git archive` of the tag, which the compatibility matrix reads `config/` from |
+| `<name>-<version>-config-schema.json` | The `--config-schema` envelope |
+| `<name>-<version>-config-schema-manifest.json` | The envelope's sha256 |
+| `SHA256SUMS` | Every tarball and both schema files |
+
+Inputs:
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name` | The repository name | Provider name, `anolis-provider-<kind>` |
+| `version` | The tag's version | `X.Y.Z`, without the `v`. Needed only for a dry run off a tag |
+| `extra-artifact` | empty | Artifact of the same run that holds more files to attach |
+| `extra-files` | empty | Space-separated names of the files in it to attach |
+| `dry-run` | `false` | Do everything except create the release |
+
+**The calling job must grant `contents: write`**, and nothing else. The
+workflow asks for no permission itself, because GitHub does not start a called
+workflow that asks for more than its caller grants, and a dry run needs only
+`contents: read`. Only the publishing job receives the grant; the jobs that run
+the binaries get a token with no permissions.
+
+To attach `metrics.json`, run [metrics.yml](#metricsyml) in the same workflow,
+add its job to `needs`, and name its artifact:
+
+```yaml
+    with:
+      extra-artifact: metrics-${{ github.event.repository.name }}-${{ github.run_number }}
+      extra-files: metrics.json
+```
+
+A published release is never changed: a run for a tag that has one fails. If a
+run fails after creating the draft, re-run it and it finishes that draft. It
+does not publish a draft that holds a file it did not build.
+
+To try it in CI, where there is no tag, pass the version the build reports. The
+assets go to a `provider-release` artifact instead of a release:
+
+```yaml
+  release-dry-run:
+    needs: build
+    permissions:
+      contents: read
+    uses: anolishq/.github/.github/workflows/provider-release.yml@<sha> # v3
+    with:
+      version: "1.2.3"
+      dry-run: true
+```
 
 ### The vcpkg binary cache
 
