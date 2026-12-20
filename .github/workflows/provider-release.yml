@@ -1,0 +1,228 @@
+name: Provider Release
+
+# Packages and publishes a device provider's release. The caller builds, tests
+# and runs conformance first, then uploads the binary for each architecture;
+# this workflow checks those binaries and publishes what anolis install.sh and
+# the Workbench read (anolis docs/deploy/install-sh.md, "What a provider release
+# must provide"). The release stays a draft until every asset is attached.
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "Provider name: the binary's file name and the prefix of every asset. Defaults to the repository name."
+        required: false
+        default: ""
+        type: string
+      version:
+        description: "X.Y.Z, without the v. Defaults to the pushed tag's version; a dry run that is not on a tag must pass it."
+        required: false
+        default: ""
+        type: string
+      extra-artifact:
+        description: "Name of an artifact of this run that holds more files to attach."
+        required: false
+        default: ""
+        type: string
+      extra-files:
+        description: "Space-separated names of the files in extra-artifact to attach."
+        required: false
+        default: ""
+        type: string
+      dry-run:
+        description: "Do everything except create the release. The assets go to a provider-release artifact instead."
+        required: false
+        default: false
+        type: boolean
+
+# No workflow-level permissions, on purpose. GitHub refuses to start a called
+# workflow that asks for more than its caller grants, even in a job that would be
+# skipped, so a job asking for contents: write here would force every dry run to
+# grant it. The publish job therefore takes what the caller grants.
+
+jobs:
+  plan:
+    name: Check the name and version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      name: ${{ steps.plan.outputs.name }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Resolve the name and version
+        id: plan
+        env:
+          NAME: ${{ inputs.name }}
+          VERSION: ${{ inputs.version }}
+          EXTRA_ARTIFACT: ${{ inputs.extra-artifact }}
+          EXTRA_FILES: ${{ inputs.extra-files }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          name="${NAME:-${GITHUB_REPOSITORY#*/}}"
+          version="$VERSION"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          fi
+          # install.sh derives the asset name from the provider's kind.
+          [[ "$name" =~ ^anolis-provider-[a-z0-9-]+$ ]] \
+            || fail "the provider name must be anolis-provider-<kind>, with a-z, 0-9 and - in <kind>; got '$name'. Set the name input."
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || fail "the version must be X.Y.Z; got '$version' from ref $GITHUB_REF. Off a tag, set the version input."
+          [ "$DRY_RUN" = true ] || [ "$GITHUB_REF" = "refs/tags/v$version" ] \
+            || fail "releasing $version needs a run on tag v$version; this one is on $GITHUB_REF"
+          if [ -n "$EXTRA_ARTIFACT" ]; then
+            [ -n "$EXTRA_FILES" ] || fail "extra-artifact needs extra-files, the files in it to attach"
+          else
+            [ -z "$EXTRA_FILES" ] || fail "extra-files needs extra-artifact, the artifact that holds them"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  pack:
+    name: Pack (linux-${{ matrix.arch }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      NAME: ${{ needs.plan.outputs.name }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.plan.outputs.name }}-linux-${{ matrix.arch }}
+          path: staging/bin
+
+      - name: Check and pack the binary
+        run: |
+          bin="staging/bin/$NAME"
+          [ -f "$bin" ] || { echo "::error::artifact $NAME-linux-$ARCH holds no file named $NAME at its root"; exit 1; }
+          chmod 755 "$bin" # artifacts do not keep the executable bit
+          reported="$("$bin" --version)" || { echo "::error::--version failed on linux-$ARCH"; exit 1; }
+          [ "$reported" = "$NAME $VERSION" ] || {
+            echo "::error::--version printed '$reported' on linux-$ARCH, expected '$NAME $VERSION'"
+            exit 1
+          }
+          mkdir -p out
+          tar -czf "out/$NAME-$VERSION-linux-$ARCH.tar.gz" -C staging "bin/$NAME"
+
+      # Executable profile v1, section 2, plus what the Workbench requires to
+      # import a schema: provider, provider_version and no references.
+      - name: Write and check the config schema
+        if: matrix.arch == 'x86_64'
+        run: |
+          asset="$NAME-$VERSION-config-schema.json"
+          "staging/bin/$NAME" --config-schema > "out/$asset" || { echo "::error::--config-schema failed"; exit 1; }
+          problem="$(jq -rs --arg name "$NAME" --arg version "$VERSION" '
+            if length != 1 or (.[0] | type) != "object" then "it is not one JSON object"
+            else .[0]
+              | if (.config_schema_version | type == "number" and . >= 1 and . == floor) | not then "config_schema_version is not an integer >= 1"
+                elif (.schema | type) != "object" then "schema is not an object"
+                elif .provider != $name then "provider is \(.provider | tojson), expected \($name | tojson)"
+                elif .provider_version != $version then "provider_version is \(.provider_version | tojson), expected \($version | tojson)"
+                elif any(.. | objects; has("$ref") or has("$dynamicRef") or has("$recursiveRef")) then "it contains a $ref, which the Workbench refuses"
+                else "" end
+            end' "out/$asset")" || problem="it is not valid JSON"
+          [ -z "$problem" ] || { echo "::error::--config-schema: $problem"; exit 1; }
+          jq -n \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg version "$VERSION" \
+            --arg asset "$asset" \
+            --arg sha256 "$(sha256sum "out/$asset" | cut -d' ' -f1)" \
+            '{schema_version: 1, repo: $repo, component: "provider-config-schema", version: $version, asset: $asset, sha256: $sha256}' \
+            > "out/$NAME-$VERSION-config-schema-manifest.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: provider-release-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+
+  publish:
+    name: ${{ inputs.dry-run && 'Assemble (dry run)' || 'Publish the release' }}
+    needs: [plan, pack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # No permissions here: see the note above `jobs`.
+    env:
+      NAME: ${{ needs.plan.outputs.name }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: source
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: provider-release-*
+          path: out
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.extra-artifact != ''
+        with:
+          name: ${{ inputs.extra-artifact }}
+          path: extra
+
+      - name: Assemble the assets
+        env:
+          EXTRA_FILES: ${{ inputs.extra-files }}
+        run: |
+          git -C source archive --format=tar.gz --prefix="$NAME-$VERSION/" \
+            -o "$PWD/out/$NAME-$VERSION-source.tar.gz" HEAD
+          set -f # the names are literal, not globs
+          for f in $EXTRA_FILES; do
+            [ -f "extra/$f" ] || { echo "::error::the extra artifact holds no file $f"; exit 1; }
+            [ ! -e "out/${f##*/}" ] || { echo "::error::extra file $f has the name of a release asset"; exit 1; }
+            cp "extra/$f" out/
+          done
+          set +f
+          for f in linux-x86_64.tar.gz linux-arm64.tar.gz source.tar.gz config-schema.json config-schema-manifest.json; do
+            [ -s "out/$NAME-$VERSION-$f" ] || { echo "::error::release asset missing: $NAME-$VERSION-$f"; exit 1; }
+          done
+          cd out
+          sha256sum -- *.tar.gz "$NAME-$VERSION"-config-schema*.json > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload the assets (dry run)
+        if: inputs.dry-run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: provider-release
+          path: out/
+          if-no-files-found: error
+
+      # A re-run may find the draft an earlier attempt left, and finishes it.
+      # A published release is never changed.
+      - name: Publish the release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export TAG="v$VERSION" GH_REPO="$GITHUB_REPOSITORY" LC_ALL=C
+          found="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | if .draft then "draft" else "published" end')"
+          case "$found" in
+            *published*) echo "::error::$TAG is already published, and this workflow does not change a published release"; exit 1 ;;
+            "") gh release create "$TAG" out/* --draft --verify-tag --title "$TAG" --generate-notes ;;
+            draft) gh release upload "$TAG" out/* --clobber ;;
+            *) echo "::error::$TAG has more than one draft release; delete all but one and re-run"; exit 1 ;;
+          esac
+          attached="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
+          diff <(ls out) <(echo "$attached") || {
+            echo "::error::the draft's assets are not the ones built (< built, > attached); $TAG stays a draft"
+            exit 1
+          }
+          gh release edit "$TAG" --draft=false --verify-tag

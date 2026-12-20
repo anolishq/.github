@@ -170,6 +170,72 @@ jobs:
           clang-tidy-diff -h >/dev/null 2>&1     || { echo "FAIL: clang-tidy-diff not runnable"; exit 1; }
           echo "OK: clang-format + clang-tidy 18.1.8; resource dir resolves; run-clang-tidy + clang-tidy-diff present"
 
+  # provider-release.yml end to end in dry-run mode, on both runners and with a
+  # read-only token, from a stand-in provider.
+  fake-provider:
+    name: Build a fake provider
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          mkdir -p dist extra
+          cp tests/fake_provider.sh dist/anolis-provider-fake
+          echo '{}' | tee extra/metrics.json > extra/not-attached.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: anolis-provider-fake-linux-x86_64
+          path: dist/anolis-provider-fake
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: anolis-provider-fake-linux-arm64
+          path: dist/anolis-provider-fake
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fake-provider-extra
+          path: extra/
+          if-no-files-found: error
+
+  provider-release:
+    name: Provider release dry run
+    needs: fake-provider
+    permissions:
+      contents: read
+    uses: ./.github/workflows/provider-release.yml
+    with:
+      name: anolis-provider-fake
+      version: "1.2.3"
+      extra-artifact: fake-provider-extra
+      extra-files: metrics.json
+      dry-run: true
+
+  provider-release-assets:
+    name: Check the dry run's assets
+    needs: provider-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: provider-release
+          path: out
+      - working-directory: out
+        run: |
+          diff <(LC_ALL=C ls) - <<'EOF'
+          SHA256SUMS
+          anolis-provider-fake-1.2.3-config-schema-manifest.json
+          anolis-provider-fake-1.2.3-config-schema.json
+          anolis-provider-fake-1.2.3-linux-arm64.tar.gz
+          anolis-provider-fake-1.2.3-linux-x86_64.tar.gz
+          anolis-provider-fake-1.2.3-source.tar.gz
+          metrics.json
+          EOF
+          sha256sum --check SHA256SUMS
+          tar -xzf anolis-provider-fake-1.2.3-linux-arm64.tar.gz
+          ./bin/anolis-provider-fake --version
+
   ok:
     name: ok
     if: always()
@@ -179,6 +245,9 @@ jobs:
       - test-setup-vcpkg
       - test-setup-vcpkg-derived
       - test-setup-clang-tools
+      - fake-provider
+      - provider-release
+      - provider-release-assets
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
