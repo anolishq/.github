@@ -109,8 +109,10 @@ jobs:
           [ -f "$bin" ] || { echo "::error::artifact $NAME-linux-$ARCH holds no file named $NAME at its root"; exit 1; }
           chmod 755 "$bin" # artifacts do not keep the executable bit
           reported="$("$bin" --version)" || { echo "::error::--version failed on linux-$ARCH"; exit 1; }
-          [ "$reported" = "$NAME $VERSION" ] || {
-            echo "::error::--version printed '$reported' on linux-$ARCH, expected '$NAME $VERSION'"
+          # The executable profile asks only for a string that contains X.Y.Z.
+          found="$(grep -oE '[0-9]+(\.[0-9]+)+[0-9A-Za-z.+-]*' <<<"$reported" | head -n 1)"
+          [ "$found" = "$VERSION" ] || {
+            echo "::error::--version printed '$reported' on linux-$ARCH, which does not say $VERSION"
             exit 1
           }
           mkdir -p out

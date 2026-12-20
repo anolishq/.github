@@ -229,8 +229,8 @@ The caller's artifacts are named `<name>-linux-x86_64` and
 `<name>-linux-arm64`, each holding the binary at its root in a file named
 `<name>`. Both are required. The workflow then:
 
-1. Runs each binary on a native runner, and fails unless `--version` prints
-   exactly `<name> <version>`.
+1. Runs each binary on a native runner, and fails unless the version in what
+   `--version` prints is the one being released.
 2. Writes the `--config-schema` envelope. It fails unless the envelope is
    valid, `provider` and `provider_version` match the release, and the schema
    has no `$ref`, `$dynamicRef` or `$recursiveRef`: the workbench refuses to

@@ -270,8 +270,18 @@ class ProviderReleaseTest(unittest.TestCase):
 
     # Refusals about the binaries.
 
+    def test_any_text_around_the_version_is_accepted(self):
+        # The executable profile asks for a string that contains X.Y.Z.
+        self.inputs.update({"version": VERSION, "dry-run": True})
+        for reported in (VERSION, f"v{VERSION}", f"{NAME} {VERSION}", f"{NAME} {VERSION} (built 2026)"):
+            with self.subTest(reported=reported):
+                for job in ("pack-x86_64", "pack-arm64", "publish"):
+                    shutil.rmtree(self.root / job, ignore_errors=True)
+                self.env["FAKE_VERSION"] = reported
+                self.release()
+
     def test_wrong_version_is_refused(self):
-        for reported in (f"{NAME} 1.2.4", VERSION, f"{NAME} {VERSION}-dirty", ""):
+        for reported in (f"{NAME} 1.2.4", "1.2.30", "11.2.3", f"{NAME} {VERSION}-dirty", NAME, ""):
             with self.subTest(reported=reported):
                 shutil.rmtree(self.root / "pack-x86_64", ignore_errors=True)
                 self.env["FAKE_VERSION"] = reported
