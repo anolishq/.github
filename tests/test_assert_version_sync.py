@@ -8,7 +8,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "assert_version_sync.py"
 
 
-def run(files, locations, untracked=None):
+def run(files, locations, untracked=None, git=True):
     """Write `files` and track them in a fresh git repo; `untracked` files are written but not added."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -19,8 +19,9 @@ def run(files, locations, untracked=None):
             else:
                 (root / name).write_text(text, encoding="utf-8")
         (root / "version-locations.txt").write_text(locations, encoding="utf-8")
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "add", "version-locations.txt", *files], cwd=root, check=True)
+        if git:
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "version-locations.txt", *files], cwd=root, check=True)
         p = subprocess.run([sys.executable, str(SCRIPT)], cwd=root, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
@@ -147,6 +148,41 @@ class DeprecationMarkerTest(unittest.TestCase):
                       "protocol|CMakeLists.txt: GIT_TAG v([0-9.]+)\nprotocol|d.md: protocol v([0-9.]+)\n")
         self.assertEqual(rc, 0, out)
         self.assertIn("not checked", out)
+
+    def test_a_near_miss_spelling_is_malformed_not_ignored(self):
+        for marker in ("deprecated(remove-in: 0.1.0)", "DEPRECATED (remove-in: 0.1.0)",
+                       "DEPRECATED( remove-in: 0.1.0)", "DEPRECATED(remove_in: 0.1.0)"):
+            with self.subTest(marker=marker):
+                rc, out = run({"v.txt": "version 0.20.0\n", "a.py": f"# {marker}\n"}, VERSION_ONLY)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("Malformed", out)
+
+    def test_a_non_semver_repo_version_passes_when_there_are_no_markers(self):
+        rc, out = run({"v.txt": "version 1.2\n", "a.py": "print()\n"}, VERSION_ONLY)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_non_semver_repo_version_cannot_compare_a_marker(self):
+        rc, out = run({"v.txt": "version 1.2\n", "a.py": "# DEPRECATED(remove-in: 1.3.0)\n"}, VERSION_ONLY)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("a.py:1", out)
+
+    def test_line_numbers_count_newlines_only(self):
+        rc, out = run({"v.txt": "version 0.20.0\n", "a.py": "a\x0cb\n# DEPRECATED(remove-in: 0.1.0)\n"}, VERSION_ONLY)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("a.py:2", out)
+
+    def test_expired_markers_are_listed_beside_malformed_ones(self):
+        rc, out = run({"v.txt": "version 0.20.0\n", "a.py": "# DEPRECATED(remove-in: 0.1.0)\n# DEPRECATED(remove-in: soon)\n"},
+                      VERSION_ONLY)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("a.py:1", out)
+        self.assertIn("a.py:2", out)
+
+    def test_outside_a_git_repo_says_why(self):
+        rc, out = run({"v.txt": "version 0.20.0\n"}, VERSION_ONLY, git=False)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("not a git repository", out)
+        self.assertNotIn("Traceback", out)
 
 
 if __name__ == "__main__":
