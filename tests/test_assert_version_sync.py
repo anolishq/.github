@@ -157,6 +157,11 @@ class DeprecationMarkerTest(unittest.TestCase):
                 self.assertEqual(rc, 2, out)
                 self.assertIn("Malformed", out)
 
+    def test_identifiers_that_contain_the_words_are_not_markers(self):
+        code = "if is_deprecated(remove_index): pass\nx = deprecated(remove_in_place=True)\nundeprecated(remove_inactive)\n"
+        rc, out = run({"v.txt": "version 0.20.0\n", "a.py": code}, VERSION_ONLY)
+        self.assertEqual(rc, 0, out)
+
     def test_a_non_semver_repo_version_passes_when_there_are_no_markers(self):
         rc, out = run({"v.txt": "version 1.2\n", "a.py": "print()\n"}, VERSION_ONLY)
         self.assertEqual(rc, 0, out)

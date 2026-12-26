@@ -103,7 +103,7 @@ if failed:
 
 # Deprecation markers, checked against the repo's own version.
 # Anything that looks like a marker, so a misspelt one is reported, not skipped.
-MARKER_START = re.compile(r"deprecated\s*\(\s*remove[-_]in", re.IGNORECASE)
+MARKER_START = re.compile(r"\bdeprecated\s*\(\s*remove[-_]in\b", re.IGNORECASE)
 MARKER = re.compile(r"DEPRECATED\(remove-in:[ \t]*([^)\s]*)[ \t]*\)")
 SEMVER = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 PLACEHOLDER = "X.Y.Z"
@@ -137,8 +137,9 @@ for rel in sorted(filter(None, listed.decode("utf-8", "surrogateescape").split("
         continue  # binary or unreadable: no markers to read
     if not MARKER_START.search(text):
         continue
-    # Split on newlines only, so line numbers match an editor's.
-    for lineno, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+    # read_text() already turned CRLF and CR into \n. Split on \n only, not
+    # splitlines(), which also breaks at form feeds, so numbers match an editor's.
+    for lineno, line in enumerate(text.split("\n"), 1):
         starts = [m.start() for m in MARKER_START.finditer(line)]
         if not starts:
             continue

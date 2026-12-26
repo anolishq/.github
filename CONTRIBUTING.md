@@ -54,8 +54,9 @@ providers outside the organization build on it, so its own
 
    Schemas and OpenAPI files also set `deprecated: true`. The shared
    `version-sync` check fails once a marker's version is reached. To quote the
-   marker in docs, write `DEPRECATED(remove-in: X.Y.Z)`: the check skips that
-   placeholder, and a real version in an example would expire.
+   marker in a checked repository's docs, write `DEPRECATED(remove-in: X.Y.Z)`:
+   the check skips that placeholder, and a real version there would expire.
+   This repository is not checked, so the example above can show one.
 4. **Never remove the reader for stored records until they can be migrated.**
    Either the same release ships a one-shot migrate command, or the reader
    stays. Its marker's `remove-in` is no earlier than the release that ships
