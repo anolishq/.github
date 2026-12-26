@@ -189,9 +189,24 @@ protocol|CMakeLists.txt: GIT_TAG v([0-9.]+)
 protocol|docs/providers.md: protocol v([0-9.]+)
 ```
 
-The script exits 1 when any group's versions differ, and 2 on bad input: no
-`version-locations.txt`, a malformed or empty one, a tracked file missing, or
-a regex with no match.
+Once the versions agree, the script reads every file `git ls-files` lists and
+checks its deprecation markers, the ones the deprecation rule in
+[CONTRIBUTING.md](CONTRIBUTING.md#deprecation-and-breaking-changes) asks for:
+
+```text
+DEPRECATED(remove-in: 0.21.0): read `label` instead of `experiment_label`
+```
+
+A marker whose `remove-in` version is at or below the repo's own version (its
+ungrouped lines) has expired, so the change that bumps the version is the one
+that removes the code it marks. The literal `X.Y.Z` is a placeholder for docs
+and is skipped. A repo with only grouped lines has no version of its own, and
+its markers are not checked.
+
+The script exits 1 when any group's versions differ or a marker has expired,
+and 2 on bad input: no `version-locations.txt`, a malformed or empty one, a
+tracked file missing, a regex with no match, or a marker whose `remove-in` is
+not `MAJOR.MINOR.PATCH`.
 
 ### metrics.yml
 
