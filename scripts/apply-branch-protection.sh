@@ -39,6 +39,7 @@ set -euo pipefail
 ORG=anolishq
 BRANCH=main
 TAG_RULESET_NAME="protect-version-tags"
+MERGE_QUEUE_RULESET_NAME="main-merge-queue"
 DRY_RUN=false
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
 
@@ -49,6 +50,15 @@ DRY_RUN=false
 # check. Do not add a repo here until its CI exposes `ok`. Onboarding a new
 # repo = add it here (the reconciliation report at the end of a run flags org
 # repos that are not yet enrolled).
+# Repos whose `main` merges through a merge queue. Each MUST have a CI workflow
+# that runs on `merge_group` and reports `ok` there, or queued PRs never merge.
+# For these the classic protection drops "up to date before merge" (`strict`):
+# the queue tests each change against the latest `main` itself, so requiring
+# an update-branch first would only cost a second full CI run.
+MERGE_QUEUE_REPOS=(
+  anolis
+)
+
 REPOS=(
   .github
   anolis
@@ -152,35 +162,80 @@ read -r -d '' TAG_RULESET <<JSON || true
 }
 JSON
 
+# Merge queue ruleset, for MERGE_QUEUE_REPOS only (rulesets are free on public
+# repos). The queue waits for the required check `ok` from classic protection.
+# Squash, as these repos merge PRs. ALLGREEN: every PR's merge commit in a group
+# must pass. Two groups build at once, because a full anolis CI is about 25
+# jobs against the Free plan's 20 concurrent; up to three PRs merge together.
+# The timeout is above anolis CI's p90 of about 37 min with runner queueing.
+read -r -d '' MERGE_QUEUE_RULESET <<JSON || true
+{
+  "name": "${MERGE_QUEUE_RULESET_NAME}",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": [ "refs/heads/${BRANCH}" ], "exclude": [] } },
+  "rules": [
+    {
+      "type": "merge_queue",
+      "parameters": {
+        "check_response_timeout_minutes": 90,
+        "grouping_strategy": "ALLGREEN",
+        "max_entries_to_build": 2,
+        "max_entries_to_merge": 3,
+        "merge_method": "SQUASH",
+        "min_entries_to_merge": 1,
+        "min_entries_to_merge_wait_minutes": 0
+      }
+    }
+  ],
+  "bypass_actors": []
+}
+JSON
+
 declare -a ok_repos=() skipped_repos=() failed_repos=()
 
-# Assert the tag ruleset idempotently: update the existing one by id if present,
-# otherwise create it. Returns non-zero on a genuine API failure.
-apply_tag_ruleset() {
-  local repo="$1" existing_id
+uses_merge_queue() {
+  local repo="$1" r
+  for r in "${MERGE_QUEUE_REPOS[@]}"; do
+    [[ "$r" == "$repo" ]] && return 0
+  done
+  return 1
+}
+
+# Assert a ruleset idempotently, by name: update the existing one by id if
+# present, otherwise create it. Returns non-zero on a genuine API failure.
+apply_ruleset() {
+  local repo="$1" name="$2" body="$3" existing_id
   # Fetch existing rulesets FIRST. A genuine list failure must not fall through
   # to a POST — that would create a duplicate ruleset (GitHub does not enforce
   # unique names), which no later run would reconcile. Fail the repo instead.
   if ! existing_id="$(gh api "/repos/${ORG}/${repo}/rulesets" \
       -H "Accept: application/vnd.github+json" \
-      --jq "[.[] | select(.name == \"${TAG_RULESET_NAME}\") | .id] | first // empty")"; then
+      --jq "[.[] | select(.name == \"${name}\") | .id] | first // empty")"; then
     return 1
   fi
   if [[ -n "$existing_id" ]]; then
-    echo "$TAG_RULESET" | gh api -X PUT \
+    echo "$body" | gh api -X PUT \
       "/repos/${ORG}/${repo}/rulesets/${existing_id}" \
       -H "Accept: application/vnd.github+json" --input - >/dev/null
   else
-    echo "$TAG_RULESET" | gh api -X POST \
+    echo "$body" | gh api -X POST \
       "/repos/${ORG}/${repo}/rulesets" \
       -H "Accept: application/vnd.github+json" --input - >/dev/null
   fi
 }
 
 for repo in "${REPOS[@]}"; do
+  protection="$PROTECTION"
+  queue_note=""
+  if uses_merge_queue "$repo"; then
+    protection="${PROTECTION/\"strict\": true/\"strict\": false}"
+    queue_note=" + merge queue ruleset ${MERGE_QUEUE_RULESET_NAME}, not strict"
+  fi
+
   if [[ "$DRY_RUN" == true ]]; then
-    printf 'would protect %s/%s (branch %s + tag ruleset %s + repo settings)\n' \
-      "$ORG" "$repo" "$BRANCH" "$TAG_RULESET_NAME"
+    printf 'would protect %s/%s (branch %s + tag ruleset %s + repo settings%s)\n' \
+      "$ORG" "$repo" "$BRANCH" "$TAG_RULESET_NAME" "$queue_note"
     continue
   fi
 
@@ -199,12 +254,14 @@ for repo in "${REPOS[@]}"; do
     continue
   fi
 
-  if echo "$PROTECTION" | gh api -X PUT \
+  if echo "$protection" | gh api -X PUT \
        "/repos/${ORG}/${repo}/branches/${BRANCH}/protection" \
        -H "Accept: application/vnd.github+json" --input - >/dev/null \
      && echo "$REPO_SETTINGS" | gh api -X PATCH "/repos/${ORG}/${repo}" \
        -H "Accept: application/vnd.github+json" --input - >/dev/null \
-     && apply_tag_ruleset "$repo"; then
+     && apply_ruleset "$repo" "$TAG_RULESET_NAME" "$TAG_RULESET" \
+     && { ! uses_merge_queue "$repo" \
+          || apply_ruleset "$repo" "$MERGE_QUEUE_RULESET_NAME" "$MERGE_QUEUE_RULESET"; }; then
     echo "ok"
     ok_repos+=("$repo")
   else
