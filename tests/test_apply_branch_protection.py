@@ -21,6 +21,10 @@ FAKE_GH = r"""#!/usr/bin/env bash
 n=$(ls "$GH_LOG" | wc -l)
 printf '%s\n' "$@" > "$GH_LOG/$n.args"
 if [[ " $* " == *" --input - "* ]]; then cat > "$GH_LOG/$n.body"; fi
+# GH_REFUSE_QUEUE=1 makes the API refuse the merge queue ruleset.
+if [[ "${GH_REFUSE_QUEUE:-}" == 1 && -f "$GH_LOG/$n.body" ]] && grep -q main-merge-queue "$GH_LOG/$n.body"; then
+  exit 1
+fi
 case "$*" in
   "repo list"*) printf 'anolis\n' ;;
   *"/rulesets -H"*"--jq"*) ;;           # no existing rulesets: the script creates them
@@ -30,13 +34,13 @@ exit 0
 """
 
 
-def run_script():
+def run_script(**extra_env):
     log = tempfile.mkdtemp()
     bindir = tempfile.mkdtemp()
     gh = Path(bindir) / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GH_LOG=log)
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GH_LOG=log, **extra_env)
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
     calls = []
     for args in sorted(Path(log).glob("*.args"), key=lambda p: int(p.stem)):
@@ -81,6 +85,19 @@ class ApplyBranchProtectionTest(unittest.TestCase):
             with self.subTest(repo):
                 names = [r["name"] for r in writes(self.calls, repo, "POST", "/rulesets")]
                 self.assertIn("protect-version-tags", names)
+
+
+class RefusedMergeQueueTest(unittest.TestCase):
+    """If the API refuses the queue ruleset, the repo must stay strict: dropping
+    strict first would leave it with neither an up-to-date gate nor a queue."""
+
+    def test_refused_queue_leaves_strict_in_place(self):
+        result, calls = run_script(GH_REFUSE_QUEUE="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("anolis", result.stdout.split("FAILED:")[-1])
+        self.assertEqual(writes(calls, "anolis", "PUT", "/branches/main/protection"), [])
+        (other,) = writes(calls, "fluxgraph", "PUT", "/branches/main/protection")
+        self.assertIs(other["required_status_checks"]["strict"], True)
 
 
 if __name__ == "__main__":

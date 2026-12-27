@@ -255,14 +255,16 @@ for repo in "${REPOS[@]}"; do
     continue
   fi
 
-  if echo "$protection" | gh api -X PUT \
+  # A merge queue repo gets its queue before `strict` is dropped: if the API
+  # refuses the ruleset, the repo stays strict rather than having neither.
+  if { ! uses_merge_queue "$repo" \
+       || apply_ruleset "$repo" "$MERGE_QUEUE_RULESET_NAME" "$MERGE_QUEUE_RULESET"; } \
+     && echo "$protection" | gh api -X PUT \
        "/repos/${ORG}/${repo}/branches/${BRANCH}/protection" \
        -H "Accept: application/vnd.github+json" --input - >/dev/null \
      && echo "$REPO_SETTINGS" | gh api -X PATCH "/repos/${ORG}/${repo}" \
        -H "Accept: application/vnd.github+json" --input - >/dev/null \
-     && apply_ruleset "$repo" "$TAG_RULESET_NAME" "$TAG_RULESET" \
-     && { ! uses_merge_queue "$repo" \
-          || apply_ruleset "$repo" "$MERGE_QUEUE_RULESET_NAME" "$MERGE_QUEUE_RULESET"; }; then
+     && apply_ruleset "$repo" "$TAG_RULESET_NAME" "$TAG_RULESET"; then
     echo "ok"
     ok_repos+=("$repo")
   else
