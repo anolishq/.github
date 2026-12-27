@@ -164,10 +164,11 @@ JSON
 
 # Merge queue ruleset, for MERGE_QUEUE_REPOS only (rulesets are free on public
 # repos). The queue waits for the required check `ok` from classic protection.
-# Squash, as these repos merge PRs. ALLGREEN: every PR's merge commit in a group
-# must pass. Two groups build at once, because a full anolis CI is about 25
-# jobs against the Free plan's 20 concurrent; up to three PRs merge together.
-# The timeout is above anolis CI's p90 of about 37 min with runner queueing.
+# Squash, as these repos merge PRs. ALLGREEN: every PR's merge commit must pass.
+# One queued PR builds and merges at a time: each build is a full CI run (about
+# 25 jobs for anolis) and the Free plan allows 20 concurrent jobs across the
+# org, so building a second entry alongside would only slow both. The timeout
+# is above anolis CI's p90 of about 37 min with runner queueing.
 read -r -d '' MERGE_QUEUE_RULESET <<JSON || true
 {
   "name": "${MERGE_QUEUE_RULESET_NAME}",
@@ -180,8 +181,8 @@ read -r -d '' MERGE_QUEUE_RULESET <<JSON || true
       "parameters": {
         "check_response_timeout_minutes": 90,
         "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 2,
-        "max_entries_to_merge": 3,
+        "max_entries_to_build": 1,
+        "max_entries_to_merge": 1,
         "merge_method": "SQUASH",
         "min_entries_to_merge": 1,
         "min_entries_to_merge_wait_minutes": 0
