@@ -183,6 +183,28 @@ class DeprecationMarkerTest(unittest.TestCase):
         self.assertIn("a.py:1", out)
         self.assertIn("a.py:2", out)
 
+    def test_markers_in_a_vendored_file_are_not_checked(self):
+        files = {"v.txt": "version 1.0.0\n", "up/api.yaml": "# DEPRECATED(remove-in: 0.9.0)\n# deprecated(remove-in 1)\n"}
+        rc, out = run(files, VERSION_ONLY)
+        self.assertEqual(rc, 2, out)
+        rc, out = run(files, VERSION_ONLY + "# vendored: up/api.yaml\n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 live", out)
+        self.assertIn("1 vendored file(s) not read", out)
+
+    def test_a_vendored_line_covers_only_its_own_file(self):
+        marker = "# DEPRECATED(remove-in: 0.9.0)\n"
+        rc, out = run({"v.txt": "version 1.0.0\n", "up/api.yaml": marker, "up/api.yaml.py": marker},
+                      VERSION_ONLY + "# vendored: up/api.yaml\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("up/api.yaml.py:1", out)
+
+    def test_a_vendored_file_that_is_not_tracked_is_bad_input(self):
+        for line in ("# vendored: gone.yaml\n", "#vendored:\n"):
+            rc, out = run({"v.txt": "version 1.0.0\n"}, VERSION_ONLY + line)
+            self.assertEqual(rc, 2, out)
+            self.assertIn("vendored file not tracked", out)
+
     def test_outside_a_git_repo_says_why(self):
         rc, out = run({"v.txt": "version 0.20.0\n"}, VERSION_ONLY, git=False)
         self.assertEqual(rc, 2, out)
