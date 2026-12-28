@@ -25,6 +25,7 @@ from workflow_steps import WORKFLOWS, find_step, render, run_step
 
 WORKFLOW = "provider-release.yml"
 PLAN, PACK = "Resolve the name and version", "Check and pack the binary"
+HARDENING = "Check the binary's hardening"
 SCHEMA, ASSEMBLE, PUBLISH = "Write and check the config schema", "Assemble the assets", "Publish the release"
 FAKE_PROVIDER = Path(__file__).resolve().parent / "fake_provider.sh"
 NAME, VERSION, TAG = "anolis-provider-fake", "1.2.3", "v1.2.3"
@@ -210,6 +211,48 @@ class ProviderReleaseTest(unittest.TestCase):
         self.env["GITHUB_REPOSITORY"] = "acme/drivers"
         self.inputs.update({"name": NAME, "version": VERSION, "dry-run": True})
         self.assertEqual(sorted(p.name for p in self.release().iterdir()), ASSETS)
+
+    # The hardening check, on programs compiled here with every flag given, so
+    # the result does not depend on this compiler's defaults.
+
+    def hardening(self, *flags):
+        """The errors the check prints for a program built with the hardened flags plus these."""
+        binary = self.root / "job" / "staging" / "bin" / NAME
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        source = self.root / "t.c"
+        source.write_text("#include <stdio.h>\n#include <string.h>\n"
+                          "int main(int argc, char **argv) {\n"
+                          "  char b[16]; strcpy(b, argv[argc - 1]); return puts(b) < 0; }\n")
+        subprocess.run(["cc", "-O2", "-fPIE", "-pie", "-fstack-protector-strong", "-U_FORTIFY_SOURCE",
+                        "-D_FORTIFY_SOURCE=2", "-Wl,-z,relro", "-Wl,-z,now", "-Wl,-z,noexecstack",
+                        *flags, "-o", str(binary), str(source)], check=True, capture_output=True)
+        env = {"NAME": NAME, "ARCH": "x86_64"}
+        result = run_step(WORKFLOW, HARDENING, self.root / "job", env=env)
+        errors = [line for line in result.log.splitlines() if line.startswith("::error::")]
+        self.assertEqual(result.rc, 1 if errors else 0, result.log)
+        return errors
+
+    def test_a_hardened_binary_passes(self):
+        self.assertEqual(self.hardening(), [])
+
+    def test_a_binary_without_one_property_is_refused_for_it_alone(self):
+        for flag, missing in {
+            "-no-pie": "position-independent executable",
+            "-Wl,-z,norelro": "read-only relocations",
+            "-Wl,-z,lazy": "immediate binding",
+            "-Wl,-z,execstack": "non-executable stack",
+            "-fno-stack-protector": "stack protector",
+            "-U_FORTIFY_SOURCE": "fortified libc calls",
+        }.items():
+            with self.subTest(flag):
+                [error] = self.hardening(flag)
+                self.assertIn(f"the linux-x86_64 binary has no {missing}", error)
+
+    def test_the_hardening_check_is_opt_in(self):
+        doc = yaml.safe_load((WORKFLOWS / WORKFLOW).read_text())
+        # YAML 1.1 reads the `on` key as true.
+        self.assertIs(doc[True]["workflow_call"]["inputs"]["check-hardening"]["default"], False)
+        self.assertEqual(find_step(WORKFLOW, HARDENING)["if"], "inputs.check-hardening")
 
     # Dry run.
 

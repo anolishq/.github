@@ -305,7 +305,16 @@ Inputs:
 | `version` | The tag's version | `X.Y.Z`, without the `v`. Needed only for a dry run off a tag |
 | `extra-artifact` | empty | Artifact of the same run that holds more files to attach |
 | `extra-files` | empty | Space-separated names of the files in it to attach |
+| `check-hardening` | `false` | Fail when a binary lacks the hardening listed below |
 | `dry-run` | `false` | Do everything except create the release |
+
+Set `check-hardening: true` for a provider compiled from C or C++, in the dry run
+too, so a pull request fails before a tag does. Each binary must then be a
+position-independent executable with read-only relocations, immediate binding, a
+non-executable stack, the stack protector and fortified libc calls. GCC on the
+Ubuntu runners adds all of these by default. Leave it off for a provider frozen
+by PyInstaller: its executable is PyInstaller's prebuilt launcher, which is not
+position-independent.
 
 **The calling job must grant `contents: write`**, and nothing else. The
 workflow asks for no permission itself, because GitHub does not start a called

@@ -29,6 +29,11 @@ on:
         required: false
         default: ""
         type: string
+      check-hardening:
+        description: "Fail when a binary lacks the hardening that Ubuntu's GCC adds by default. For a provider compiled from C or C++, not one frozen by PyInstaller."
+        required: false
+        default: false
+        type: boolean
       dry-run:
         description: "Do everything except create the release. The assets go to a provider-release artifact instead."
         required: false
@@ -102,6 +107,31 @@ jobs:
         with:
           name: ${{ needs.plan.outputs.name }}-linux-${{ matrix.arch }}
           path: staging/bin
+
+      # Nothing in a provider's build asks for these, so another image or compiler
+      # can drop them without a word (anolishq/anolis#97). anolis checks its own
+      # binary the same way, with .ci/check-hardening.sh. The last two show only
+      # as imported functions, and one use anywhere in the binary passes.
+      - name: Check the binary's hardening
+        if: inputs.check-hardening
+        run: |
+          export LC_ALL=C
+          bin="staging/bin/$NAME"
+          header="$(readelf --file-header --wide "$bin")"
+          segments="$(readelf --program-headers --wide "$bin")"
+          dynamic="$(readelf --dynamic --wide "$bin")"
+          imports="$(readelf --dyn-syms --wide "$bin" | awk '$7 == "UND" { sub(/@.*/, "", $8); print $8 }')"
+          failed=0
+          check() { # <what> <text> <pattern>
+            grep -qE "$3" <<<"$2" || { echo "::error::the linux-$ARCH binary has no $1"; failed=1; }
+          }
+          check "position-independent executable (-pie)" "$header" '^ *Type: +DYN '
+          check "read-only relocations (-z relro)" "$segments" '^ *GNU_RELRO '
+          check "immediate binding (-z now)" "$dynamic" '\((FLAGS|FLAGS_1)\).*\b(BIND_NOW|NOW)\b'
+          check "non-executable stack (-z noexecstack)" "$segments" '^ *GNU_STACK .* RW +0x'
+          check "stack protector (-fstack-protector-strong)" "$imports" '^__stack_chk_fail$'
+          check "fortified libc calls (_FORTIFY_SOURCE)" "$imports" '^__[a-z]+_chk$'
+          exit "$failed"
 
       - name: Check and pack the binary
         run: |
