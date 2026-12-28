@@ -698,6 +698,12 @@ in its `REPOS` list:
   automerge needs the first. Without the second, a Renovate branch whose name
   recurs, such as `renovate/lock-file-maintenance`, survives its merge and
   Renovate stops updating it.
+- For the repos in `MERGE_QUEUE_REPOS` (anolis), a ruleset,
+  `main-merge-queue`, that sends merges to `main` through a merge queue
+  (squash, one queued PR building and merging at a time), and
+  classic protection without "up to date before merge": the queue tests each
+  change against the latest `main` itself. Such a repo's CI must run on
+  `merge_group` and report `ok` there, or queued PRs never merge.
 
 ```bash
 ./scripts/apply-branch-protection.sh --dry-run  # list what it would protect
