@@ -24,10 +24,16 @@ The literal `X.Y.Z` is a placeholder for documentation and is skipped. A near
 miss (other case, a space before the parenthesis, `remove_in`) counts as
 malformed, so a misspelt marker is not silently ignored.
 
+A `vendored: path` line names a file copied unchanged from another repo. Its
+markers follow that repo's versions, so they are not checked here:
+
+    vendored: contracts/runtime-http.openapi.v0.yaml
+
 Exit codes: 0 all agree and no marker has expired, 1 mismatch or an expired
 marker, 2 bad input (malformed line, missing file, an invalid regex or one
-with no capture group, a regex with no match, a malformed marker, markers in
-a repo whose version is not MAJOR.MINOR.PATCH, or git ls-files failing).
+with no capture group, a regex with no match, a vendored file that is not
+tracked, a malformed marker, markers in a repo whose version is not
+MAJOR.MINOR.PATCH, or git ls-files failing).
 """
 import re
 import subprocess
@@ -39,13 +45,19 @@ LOCATIONS_FILE = ROOT / "version-locations.txt"
 DEFAULT_GROUP = "version"
 GROUP_PREFIX = re.compile(r"^([A-Za-z0-9_-]+)\|")
 
+VENDORED_PREFIX = "vendored:"
+
 entries = []  # (group, path, regex)
+vendored = set()  # files whose deprecation markers belong to another repo
 
 try:
     with open(LOCATIONS_FILE, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):
+                continue
+            if line.startswith(VENDORED_PREFIX):
+                vendored.add(line[len(VENDORED_PREFIX):].strip())
                 continue
             group = DEFAULT_GROUP
             m = GROUP_PREFIX.match(line)
@@ -126,8 +138,14 @@ except OSError as exc:
     print(f"Error: cannot run git ls-files: {exc}", file=sys.stderr)
     sys.exit(2)
 
+tracked = set(filter(None, listed.decode("utf-8", "surrogateescape").split("\0")))
+for rel in sorted(vendored - tracked):
+    print(f"Error: vendored file not tracked: {rel or '(no path)'}", file=sys.stderr)
+if vendored - tracked:
+    sys.exit(2)
+
 expired, malformed, unversioned, live = [], [], [], 0
-for rel in sorted(filter(None, listed.decode("utf-8", "surrogateescape").split("\0"))):
+for rel in sorted(tracked - vendored):
     fpath = ROOT / rel
     if not fpath.is_file():
         continue
