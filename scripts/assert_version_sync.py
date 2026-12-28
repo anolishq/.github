@@ -189,5 +189,6 @@ if malformed or unversioned:
     sys.exit(2)
 if expired:
     sys.exit(1)
-print(f"Deprecation markers: {live} live, none expired at {own_version}")
+skipped = f"; {len(vendored)} vendored file(s) not read" if vendored else ""
+print(f"Deprecation markers: {live} live, none expired at {own_version}{skipped}")
 sys.exit(0)

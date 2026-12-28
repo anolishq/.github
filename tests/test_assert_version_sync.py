@@ -190,6 +190,7 @@ class DeprecationMarkerTest(unittest.TestCase):
         rc, out = run(files, VERSION_ONLY + "# vendored: up/api.yaml\n")
         self.assertEqual(rc, 0, out)
         self.assertIn("0 live", out)
+        self.assertIn("1 vendored file(s) not read", out)
 
     def test_a_vendored_line_covers_only_its_own_file(self):
         marker = "# DEPRECATED(remove-in: 0.9.0)\n"
