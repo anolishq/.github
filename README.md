@@ -206,18 +206,18 @@ repo with only grouped lines has no version of its own, and its markers are
 not checked.
 
 A file copied unchanged from another repo can carry that repo's markers, which
-follow its versions. Name the file in a `vendored:` line, and its markers are
-not checked:
+follow its versions. Name the file in a `# vendored:` comment in
+`version-locations.txt`, and its markers are not checked:
 
 ```text
-vendored: contracts/runtime-http.openapi.v0.yaml
+# vendored: contracts/runtime-http.openapi.v0.yaml
 ```
 
 The script exits 1 when any group's versions differ or a marker has expired,
 and 2 on bad input: no `version-locations.txt`, a malformed or empty one, a
-tracked file missing, a regex with no match, a `vendored:` file that is not
-tracked, a malformed marker, markers in a
-repo whose own version is not `MAJOR.MINOR.PATCH`, or `git ls-files` failing.
+tracked file missing, a regex with no match, a `# vendored:` file that is not
+tracked, a malformed marker, markers in a repo whose own version is not
+`MAJOR.MINOR.PATCH`, or `git ls-files` failing.
 
 ### metrics.yml
 
