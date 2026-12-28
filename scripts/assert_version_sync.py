@@ -13,10 +13,24 @@ pin from CMakeLists.txt:
     protocol|CMakeLists.txt: GIT_TAG v([0-9.]+)
     protocol|docs/providers.md: protocol v([0-9.]+)
 
-Exit codes: 0 all agree, 1 mismatch, 2 bad input (malformed line, missing
-file, an invalid regex or one with no capture group, or a regex with no match).
+Once the versions agree, every tracked file is searched for deprecation
+markers (anolishq/.github CONTRIBUTING.md, "Deprecation and breaking changes"):
+
+    DEPRECATED(remove-in: 0.21.0): read `label` instead
+
+A marker whose remove-in version is at or below the repo's version has
+expired: the code it marks has to go in the change that reaches that version.
+The literal `X.Y.Z` is a placeholder for documentation and is skipped. A near
+miss (other case, a space before the parenthesis, `remove_in`) counts as
+malformed, so a misspelt marker is not silently ignored.
+
+Exit codes: 0 all agree and no marker has expired, 1 mismatch or an expired
+marker, 2 bad input (malformed line, missing file, an invalid regex or one
+with no capture group, a regex with no match, a malformed marker, markers in
+a repo whose version is not MAJOR.MINOR.PATCH, or git ls-files failing).
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -84,4 +98,78 @@ for group, found in groups.items():
     else:
         print(f"{label}: all {len(found)} string(s) match {unique.pop()}")
 
-sys.exit(1 if failed else 0)
+if failed:
+    sys.exit(1)
+
+# Deprecation markers, checked against the repo's own version.
+# Anything that looks like a marker, so a misspelt one is reported, not skipped.
+MARKER_START = re.compile(r"\bdeprecated\s*\(\s*remove[-_]in\b", re.IGNORECASE)
+MARKER = re.compile(r"DEPRECATED\(remove-in:[ \t]*([^)\s]*)[ \t]*\)")
+SEMVER = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
+PLACEHOLDER = "X.Y.Z"
+
+own = {v for _, _, v in groups.get(DEFAULT_GROUP, [])}
+if not own:
+    print("Deprecation markers: not checked, version-locations.txt has no ungrouped line for the repo's version")
+    sys.exit(0)
+own_version = own.pop()
+own_parsed = SEMVER.match(own_version)
+own_tuple = tuple(int(x) for x in own_parsed.groups()) if own_parsed else None
+
+try:
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+except subprocess.CalledProcessError as exc:
+    detail = exc.stderr.decode("utf-8", "replace").strip()
+    print(f"Error: git ls-files failed: {detail or exc}", file=sys.stderr)
+    sys.exit(2)
+except OSError as exc:
+    print(f"Error: cannot run git ls-files: {exc}", file=sys.stderr)
+    sys.exit(2)
+
+expired, malformed, unversioned, live = [], [], [], 0
+for rel in sorted(filter(None, listed.decode("utf-8", "surrogateescape").split("\0"))):
+    fpath = ROOT / rel
+    if not fpath.is_file():
+        continue
+    try:
+        text = fpath.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        continue  # binary or unreadable: no markers to read
+    if not MARKER_START.search(text):
+        continue
+    # read_text() already turned CRLF and CR into \n. Split on \n only, not
+    # splitlines(), which also breaks at form feeds, so numbers match an editor's.
+    for lineno, line in enumerate(text.split("\n"), 1):
+        starts = [m.start() for m in MARKER_START.finditer(line)]
+        if not starts:
+            continue
+        good = {m.start(): m.group(1) for m in MARKER.finditer(line)}
+        for pos in starts:
+            value = good.get(pos)
+            if value == PLACEHOLDER:
+                continue
+            parsed = SEMVER.match(value) if value is not None else None
+            if not parsed:
+                malformed.append(f"  {rel}:{lineno}: {line.strip()}")
+                continue
+            live += 1
+            if own_tuple is None:
+                unversioned.append(f"  {rel}:{lineno}: {line.strip()}")
+            elif tuple(int(x) for x in parsed.groups()) <= own_tuple:
+                expired.append(f"  {rel}:{lineno}: remove-in {value}, repo is at {own_version}")
+
+if expired:
+    print("Expired deprecation marker: remove the code it marks, or move remove-in later on purpose:", file=sys.stderr)
+    print("\n".join(expired), file=sys.stderr)
+if malformed:
+    print("Malformed deprecation marker (want DEPRECATED(remove-in: MAJOR.MINOR.PATCH), or X.Y.Z when quoting the rule):", file=sys.stderr)
+    print("\n".join(malformed), file=sys.stderr)
+if unversioned:
+    print(f"Error: the repo's version {own_version} is not MAJOR.MINOR.PATCH, so these markers cannot be compared:", file=sys.stderr)
+    print("\n".join(unversioned), file=sys.stderr)
+if malformed or unversioned:
+    sys.exit(2)
+if expired:
+    sys.exit(1)
+print(f"Deprecation markers: {live} live, none expired at {own_version}")
+sys.exit(0)

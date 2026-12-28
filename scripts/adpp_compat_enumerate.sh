@@ -9,9 +9,11 @@
 #   protocol axis : anolis-protocol releases >= the conformance floor (v1.3.0,
 #                   the first release shipping the anolis_conformance harness).
 #   provider axis : the latest MAX_PER_PROVIDER releases of each provider whose
-#                   tag bundles config/conformance.toml (the harness manifest).
-#                   Releases predating the manifest are skipped, so the matrix
-#                   self-activates as conformant releases land.
+#                   tag bundles config/conformance.toml (the harness manifest)
+#                   and that carry a *source.tar.gz asset, which the runner
+#                   reads the manifest and mock config from. Other releases are
+#                   skipped, so the matrix self-activates as eligible releases
+#                   land. A cell without the asset would abort the whole run.
 #
 # Output (stdout): a compact JSON array of
 #   { protocol, protocol_ver, provider, version, ver }
@@ -20,7 +22,7 @@ set -euo pipefail
 
 ORG="anolishq"
 FLOOR="1.3.0"
-PROVIDERS=(anolis-provider-ezo anolis-provider-sim anolis-provider-bread)
+PROVIDERS=(anolis-provider-ezo anolis-provider-sim anolis-provider-bread anolis-provider-adafruit anolis-provider-sparkfun)
 MAX_PER_PROVIDER="${MAX_PER_PROVIDER:-5}"
 
 # --- protocol axis: releases at or above the conformance floor ---
@@ -36,8 +38,12 @@ done < <(gh release list -R "$ORG/anolis-protocol" --limit 50 --json tagName --j
 cells='[]'
 for repo in "${PROVIDERS[@]}"; do
   while IFS= read -r vt; do
-    # eligible only if the tag bundles the conformance manifest
-    if gh api "repos/$ORG/$repo/contents/config/conformance.toml?ref=$vt" >/dev/null 2>&1; then
+    # eligible only if the tag bundles the conformance manifest and the release
+    # has the source tarball adpp_compat_run.sh downloads
+    has_source="$(gh release view "$vt" -R "$ORG/$repo" --json assets \
+      --jq 'any(.assets[].name; endswith("source.tar.gz"))')"
+    if [ "$has_source" = true ] &&
+      gh api "repos/$ORG/$repo/contents/config/conformance.toml?ref=$vt" >/dev/null 2>&1; then
       for pt in "${protocols[@]}"; do
         cells=$(jq -c \
           --arg protocol "$pt" --arg protocol_ver "${pt#v}" \
